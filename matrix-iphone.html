@@ -1,0 +1,178 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MatrixSaver</title>
+<!--
+  MatrixSaver, iPhone edition — "The code IS the screensaver."
+  The falling characters are this page's own source code,
+  read live from the document at runtime. For Scott.
+  Add to Home Screen in Safari for the full-screen app feel.
+-->
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Matrix">
+<meta name="theme-color" content="#000000">
+<style>
+  html, body {
+    margin: 0; padding: 0;
+    background: #000;
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    touch-action: none;
+    -webkit-user-select: none;
+    user-select: none;
+  }
+  canvas { display: block; position: fixed; inset: 0; }
+  #hint {
+    position: fixed; left: 0; right: 0; bottom: max(24px, env(safe-area-inset-bottom));
+    text-align: center;
+    font: 12px/1.5 Menlo, monospace;
+    color: #0c6;
+    opacity: 0.85;
+    transition: opacity 1.2s ease;
+    pointer-events: none;
+    text-shadow: 0 0 8px #0f8;
+  }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hint">the falling code is this page's own source &mdash; tap to pause</div>
+<script>
+(function () {
+  "use strict";
+
+  var canvas = document.getElementById("c");
+  var ctx = canvas.getContext("2d");
+  var hint = document.getElementById("hint");
+
+  /* ---- the payload: this page's own source, read live -------- */
+  var raw = "<!DOCTYPE html>\n" + document.documentElement.outerHTML;
+  var stream = raw.replace(/\s+/g, "");   /* dense rain, no gaps  */
+  var slen = stream.length;
+
+  /* ---- geometry ---------------------------------------------- */
+  var dpr, W, H, fontPx, cellW, cellH, nCols, cols;
+
+  function spawn(c, first) {
+    var nRows = Math.ceil(H / cellH);
+    c.y = first ? -Math.floor(Math.random() * nRows * 2) : -1;
+    c.prevY = c.y;
+    c.speed = 1 + Math.floor(Math.random() * 3);
+    c.phase = Math.floor(Math.random() * c.speed);
+    c.src = Math.floor(Math.random() * slen);
+    c.active = true;
+    c.wait = 0;
+  }
+
+  function setup() {
+    dpr = Math.min(window.devicePixelRatio || 1, 3);
+    W = Math.round(window.innerWidth * dpr);
+    H = Math.round(window.innerHeight * dpr);
+    canvas.width = W; canvas.height = H;
+    canvas.style.width = window.innerWidth + "px";
+    canvas.style.height = window.innerHeight + "px";
+
+    fontPx = Math.max(14, Math.round(window.innerHeight / 42)) * dpr;
+    ctx.font = "bold " + fontPx + "px Menlo, Consolas, monospace";
+    cellW = Math.ceil(ctx.measureText("M").width) + dpr;
+    cellH = Math.round(fontPx * 1.05);
+    nCols = Math.ceil(W / cellW);
+
+    ctx.fillStyle = "#000";
+    ctx.fillRect(0, 0, W, H);
+
+    cols = [];
+    for (var i = 0; i < nCols; i++) {
+      cols[i] = {};
+      spawn(cols[i], true);
+    }
+  }
+
+  function glyph(col, row, ch, color) {
+    if (row < 0) return;
+    ctx.fillStyle = color;
+    ctx.fillText(ch, col * cellW, (row + 1) * cellH);
+  }
+
+  /* ---- animation --------------------------------------------- */
+  var paused = false;
+  var last = 0;
+  var TICK = 45;                      /* ms per step              */
+
+  function frame(t) {
+    requestAnimationFrame(frame);
+    if (paused || t - last < TICK) return;
+    last = t;
+
+    ctx.font = "bold " + fontPx + "px Menlo, Consolas, monospace";
+
+    /* fade toward black — the trails */
+    ctx.fillStyle = "rgba(0,0,0,0.10)";
+    ctx.fillRect(0, 0, W, H);
+
+    var nRows = Math.ceil(H / cellH);
+    for (var i = 0; i < nCols; i++) {
+      var c = cols[i];
+      if (!c.active) {
+        if (--c.wait <= 0) spawn(c, false);
+        continue;
+      }
+      if (++c.phase < c.speed) continue;
+      c.phase = 0;
+
+      /* old head goes matrix green, then advance */
+      if (c.prevY >= 0)
+        glyph(i, c.prevY, stream[(c.src + c.prevY) % slen], "#00be46");
+      c.prevY = c.y;
+      c.y++;
+
+      if (c.y - nRows > nRows / 3) {      /* off screen */
+        c.active = false;
+        c.wait = Math.floor(Math.random() * 60);
+        continue;
+      }
+      /* bright head — the freshly decoded character */
+      glyph(i, c.y, stream[(c.src + c.y) % slen], "#beffbe");
+    }
+  }
+
+  /* ---- keep the screen awake (iOS 16.4+) --------------------- */
+  var lock = null;
+  function grabLock() {
+    if (navigator.wakeLock && !lock)
+      navigator.wakeLock.request("screen")
+        .then(function (l) { lock = l;
+          l.addEventListener("release", function () { lock = null; }); })
+        .catch(function () {});
+  }
+  document.addEventListener("visibilitychange", function () {
+    if (document.visibilityState === "visible") grabLock();
+  });
+
+  /* ---- input -------------------------------------------------- */
+  canvas.addEventListener("pointerdown", function () {
+    paused = !paused;
+    hint.textContent = paused ? "paused — tap to resume" : "";
+    hint.style.opacity = paused ? "0.85" : "0";
+    grabLock();
+  });
+  window.addEventListener("resize", setup);
+  window.addEventListener("orientationchange", function () {
+    setTimeout(setup, 300);
+  });
+  document.addEventListener("touchmove", function (e) { e.preventDefault(); },
+                            { passive: false });
+
+  setup();
+  grabLock();
+  requestAnimationFrame(frame);
+  setTimeout(function () { hint.style.opacity = "0"; }, 6000);
+})();
+</script>
+</body>
+</html>
